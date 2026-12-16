@@ -60,6 +60,11 @@ header p{margin:.25rem 0 0;color:var(--muted);max-width:70ch}
 .empty{color:var(--muted);font-size:.9rem;padding:6px 8px}
 .foot{color:var(--muted);font-size:.85rem;max-width:80ch}
 .busy{opacity:.5}
+.playbar{display:flex;flex-wrap:wrap;gap:8px}
+.playbar .btn:disabled{opacity:.4;cursor:not-allowed}
+.played{font-family:var(--mono);font-size:.95rem;margin:0;min-height:1.5em;overflow-wrap:anywhere}
+.hint{margin:0;color:var(--muted);font-size:.9rem}
+#board{cursor:pointer;touch-action:manipulation}
 .editor{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;display:grid;grid-template-columns:minmax(260px,400px) minmax(0,1fr);gap:20px;align-items:start}
 @media (max-width:860px){.editor{grid-template-columns:minmax(0,1fr)}}
 .editor h2{margin:0 0 4px;font-size:1.2rem}
@@ -118,6 +123,9 @@ header p{margin:.25rem 0 0;color:var(--muted);max-width:70ch}
 <div class="main">
  <div class="boardbox">
   <svg id="board" viewBox="0 0 400 400" role="img" aria-label="Schachbrett"></svg>
+  <p class="hint">Selbst ziehen: Tippe auf eine Figur und dann auf das Zielfeld. Danach rechnet die Engine die neue Stellung.</p>
+  <div class="playbar"><button class="btn primary" id="play-engine">Engine-Zug spielen</button><button class="btn" id="play-undo">Zug zurück</button><button class="btn" id="play-reset">Ausgangsstellung</button></div>
+  <p class="played" id="played" aria-live="polite"></p>
   <div class="line" id="line" aria-live="polite"></div>
  </div>
  <div style="display:grid;gap:16px;min-width:0">
@@ -207,20 +215,24 @@ const POS=[
 let custom=[];try{custom=JSON.parse(localStorage.getItem('engine-labor-custom')||'[]');}catch(e){custom=[];}
 function saveCustom(){try{localStorage.setItem('engine-labor-custom',JSON.stringify(custom));}catch(e){}}
 const allPos=()=>POS.concat(custom);
-let cur=POS[0],depth=1,root=null,path=[],errMsg='',notice='';
+let cur=POS[0],depth=1,root=null,path=[],errMsg='',notice='',played=[],sel=null;
+function basePos(){let p=parseFen(cur.fen);for(const x of played)p=make(p,x.m);return p;}
+function moveText(sans,startPly){return sans.map((s,i)=>{const j=startPly+i;return (j%2===0?(j/2+1)+'. ':(i===0?Math.floor(j/2+1)+'… ':''))+s;}).join(' ');}
+const ply0=()=>parseFen(cur.fen).w?0:1;
+function playMove(mv){const p=basePos(),ms=legal(p);const m=ms.find(o=>o.from===mv.from&&o.to===mv.to)||mv;played.push({m,san:san(p,m,ms)});sel=null;notice='';run();}
 const $=id=>document.getElementById(id);
 function fmt(v,lvl){lvl=lvl||0;if(v>=900)return '#'+Math.max(1,Math.ceil((MATE-v-lvl)/2));if(v<=-900)return '#−'+Math.max(1,Math.ceil((MATE+v-lvl)/2));return (v>0?'+':v<0?'−':'')+Math.abs(v);}
-const startW=()=>parseFen(cur.fen).w;
+const startW=()=>basePos().w;
 function buttons(){
- $('posbtns').innerHTML='';allPos().forEach(p=>{const b=document.createElement('button');b.id='pos-'+p.id;b.textContent=p.name;b.setAttribute('aria-pressed',p===cur);b.onclick=()=>{notice='';cur=p;if(depth>p.max)depth=p.max;run();};$('posbtns').appendChild(b);});
+ $('posbtns').innerHTML='';allPos().forEach(p=>{const b=document.createElement('button');b.id='pos-'+p.id;b.textContent=p.name;b.setAttribute('aria-pressed',p===cur);b.onclick=()=>{notice='';cur=p;played=[];sel=null;if(depth>p.max)depth=p.max;run();};$('posbtns').appendChild(b);});
  const add=document.createElement('button');add.id='pos-add';add.className='add';add.textContent='+ Eigene Stellung';add.onclick=()=>openEditor(null);$('posbtns').appendChild(add);
  if(cur.custom){const e=document.createElement('button');e.id='pos-edit';e.textContent='Bearbeiten';e.onclick=()=>openEditor(cur);$('posbtns').appendChild(e);
-  const d=document.createElement('button');d.id='pos-del';d.textContent='Löschen';d.onclick=()=>{custom=custom.filter(c=>c!==cur);saveCustom();cur=POS[0];if(depth>cur.max)depth=cur.max;run();};$('posbtns').appendChild(d);}
+  const d=document.createElement('button');d.id='pos-del';d.textContent='Löschen';d.onclick=()=>{custom=custom.filter(c=>c!==cur);saveCustom();cur=POS[0];played=[];sel=null;if(depth>cur.max)depth=cur.max;run();};$('posbtns').appendChild(d);}
  $('depthbtns').innerHTML='';[1,2,3,4].forEach(d=>{const b=document.createElement('button');b.id='depth-'+d;b.textContent='Tiefe '+d;b.disabled=d>cur.max;b.setAttribute('aria-pressed',d===depth);b.onclick=()=>{notice='';depth=d;run();};$('depthbtns').appendChild(b);});
 }
 function run(){buttons();document.querySelector('.main').classList.add('busy');$('s-move').textContent='rechnet …';
  setTimeout(()=>{const st={n:0,limit:1500000,t0:Date.now()};errMsg='';
-  try{root=search(parseFen(cur.fen),depth,0,st);}catch(e){errMsg='Tiefe '+depth+' braucht in dieser Stellung zu viele Stellungen, die Rechnung würde im Browser sehr lange dauern.';
+  try{root=search(basePos(),depth,0,st);}catch(e){errMsg='Tiefe '+depth+' braucht in dieser Stellung zu viele Stellungen, die Rechnung würde im Browser sehr lange dauern.';
    if(depth>1){depth--;notice=errMsg+' Die Seite zeigt jetzt Tiefe '+depth+'.';document.querySelector('.main').classList.remove('busy');run();return;}
    root=null;}
   if(!root){document.querySelector('.main').classList.remove('busy');$('s-move').textContent='–';$('s-note').textContent=errMsg;return;}
@@ -229,8 +241,13 @@ function run(){buttons();document.querySelector('.main').classList.add('busy');$
   document.querySelector('.main').classList.remove('busy');render();},30);}
 function nodeAt(p){let x=root;for(const i of p)x=x.kids[i];return x;}
 function render(){
+ $('played').textContent=played.length?'Gespielt: '+moveText(played.map(x=>x.san),ply0()):'';
+ $('play-undo').disabled=!played.length;$('play-reset').disabled=!played.length;$('play-engine').disabled=!root.kids.length;
+ if(!root.kids.length){$('s-move').textContent=root.end==='matt'?'Matt':'Patt';$('s-val').textContent=root.end==='matt'?(root.v>0?'1–0':'0–1'):'½–½';$('s-n').textContent='0';
+  $('s-note').textContent=root.end==='matt'?'Die Partie ist zu Ende: '+(root.v>0?'Weiß':'Schwarz')+' hat matt gesetzt. Mit „Zug zurück“ kannst du einen anderen Weg ausprobieren.':'Patt: Wer am Zug ist, hat keinen erlaubten Zug, steht aber nicht im Schach. Die Partie endet unentschieden.';
+  $('tree').innerHTML='';drawBoard();return;}
  const best=root.kids[0];$('s-move').textContent=best.san;$('s-val').textContent=fmt(root.v);$('s-n').textContent=root.n.toLocaleString('de-DE');
- $('s-note').textContent=(notice?notice+' ':'')+((cur.notes&&cur.notes[depth])||('Eigene Stellung: Vergleichen Sie die Tiefen. Ändert sich die Engine-Wahl, lag beim kleineren Wert etwas Wichtiges hinter dem Horizont. Die Bewertung gilt immer aus Sicht von Weiß.'));
+ $('s-note').textContent=(notice?notice+' ':'')+((!played.length&&cur.notes&&cur.notes[depth])||(played.length?'Neue Stellung nach '+played.length+(played.length===1?' gespieltem Zug':' gespielten Zügen')+'. Die Engine hat von hier aus neu gerechnet. Vergleiche wieder die Tiefen: Ändert sich die Engine-Wahl, lag etwas Wichtiges hinter dem Horizont.':'Eigene Stellung: Vergleichen Sie die Tiefen. Ändert sich die Engine-Wahl, lag beim kleineren Wert etwas Wichtiges hinter dem Horizont. Die Bewertung gilt immer aus Sicht von Weiß.'));
  const tree=$('tree');tree.innerHTML='';
  const sw=startW();const heads=[0,1,2].map(l=>{const w=(l%2===0)===sw;return[(w?'Weiß':'Schwarz')+(l===0?' zieht':l===1?' antwortet':' zieht'),'Halbzug '+(l+1)+', '+(w?'Weiß wählt das Maximum':'Schwarz wählt das Minimum')];});
  for(let lvl=0;lvl<3;lvl++){
@@ -252,20 +269,23 @@ function render(){
  drawBoard();
 }
 function drawBoard(){
- const S=50,svg=$('board');let pos=parseFen(cur.fen);const moves=[],sans=[];let x=root;
+ const S=50,svg=$('board');let pos=basePos();const moves=[],sans=[];let x=root;
  for(const i of path){x=x.kids[i];moves.push(x.m);sans.push(x.san);}
  let h='';
  for(let r=0;r<8;r++)for(let f=0;f<8;f++){const sq=r*8+f,X=f*S,Y=(7-r)*S;h+='<rect x="'+X+'" y="'+Y+'" width="'+S+'" height="'+S+'" fill="var(--'+((r+f)%2?'sq-light':'sq-dark')+')"/>';}
+ const last=played.length?played[played.length-1].m:null;const hlSq=q=>'<rect x="'+((q%8)*S)+'" y="'+((7-(q>>3))*S)+'" width="'+S+'" height="'+S+'" fill="var(--hl)"/>';
+ if(last)h+=hlSq(last.from)+hlSq(last.to);if(sel!==null)h+=hlSq(sel);
  for(let r=0;r<8;r++)h+='<text x="3" y="'+((7-r)*S+13)+'" font-size="11" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-weight="600" fill="var(--'+(r%2?'sq-dark':'sq-light')+')">'+(r+1)+'</text>';
  for(let f=0;f<8;f++)h+='<text x="'+(f*S+S-10)+'" y="396" font-size="11" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-weight="600" fill="var(--'+(f%2?'sq-dark':'sq-light')+')">'+'abcdefgh'[f]+'</text>';
  const names={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
  for(let i=0;i<64;i++){const p=pos.b[i];if(!p)continue;const f=i%8,r=i>>3;h+='<use href="#'+(isW(p)?'white':'black')+'-'+names[p.toLowerCase()]+'" transform="translate('+(f*S+2.5)+','+((7-r)*S+2.5)+') scale(1)"/>';}
- moves.forEach((m,k)=>{const c=q=>[(q%8)*S+S/2,(7-(q>>3))*S+S/2];const[a,b]=c(m.from),[cx,cy]=c(m.to);
+ if(sel!==null){legal(pos).filter(m=>m.from===sel).forEach(m=>{const cx=(m.to%8)*S+S/2,cy=(7-(m.to>>3))*S+S/2;h+=m.cap?'<circle cx="'+cx+'" cy="'+cy+'" r="22" fill="none" stroke="rgba(0,0,0,.35)" stroke-width="5"/>':'<circle cx="'+cx+'" cy="'+cy+'" r="8" fill="rgba(0,0,0,.3)"/>';});}
+ if(sel===null)moves.forEach((m,k)=>{const c=q=>[(q%8)*S+S/2,(7-(q>>3))*S+S/2];const[a,b]=c(m.from),[cx,cy]=c(m.to);
   const dx=cx-a,dy=cy-b,L=Math.hypot(dx,dy),ex=cx-dx/L*14,ey=cy-dy/L*14;const white=(k%2===0)===pos.w;
   h+='<line x1="'+a+'" y1="'+b+'" x2="'+ex+'" y2="'+ey+'" stroke="'+(white?'#1f6fb2':'#c0392b')+'" stroke-opacity=".8" stroke-width="9" stroke-linecap="round" marker-end="url(#ah'+(white?1:2)+')"/>';
   h+='<circle cx="'+(a+dx*.35)+'" cy="'+(b+dy*.35)+'" r="10" fill="'+(white?'#1f6fb2':'#c0392b')+'"/><text x="'+(a+dx*.35)+'" y="'+(b+dy*.35+4.5)+'" text-anchor="middle" font-size="13" font-weight="700" font-family="system-ui,-apple-system,Segoe UI,sans-serif" fill="#fff">'+(k+1)+'</text>';});
  svg.innerHTML=h;
- const off=pos.w?0:1;$('line').textContent=sans.length?(pos.w?'':'1… ')+sans.map((s,i)=>{const j=i+off;return (j%2===0?(Math.floor(j/2)+1)+'. ':'')+s;}).join(' ')+'   →   '+fmt(x.v,path.length-1):'';
+ $('line').textContent=sans.length?'Engine-Variante: '+moveText(sans,ply0()+played.length)+'   →   '+fmt(x.v,path.length-1):'';
 }
 
 // ---------- Stellungseditor ----------
@@ -301,15 +321,23 @@ $('edboard').addEventListener('click',ev=>{const pt=$('edboard').createSVGPoint(
 $('turn-w').onclick=()=>{ed.w=true;drawEd();};$('turn-b').onclick=()=>{ed.w=false;drawEd();};
 $('ed-clear').onclick=()=>{ed.b=new Array(64).fill(null);drawEd();};
 $('ed-start').onclick=()=>{const p=parseFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w');ed.b=p.b;ed.w=true;drawEd();};
-$('ed-copy').onclick=()=>{let pos=parseFen(cur.fen);if(root){let x=root;for(const i of path){x=x.kids[i];pos=make(pos,x.m);}}ed.b=pos.b.slice();ed.w=pos.w;drawEd();};
+$('ed-copy').onclick=()=>{let pos=basePos();if(root){let x=root;for(const i of path){x=x.kids[i];pos=make(pos,x.m);}}ed.b=pos.b.slice();ed.w=pos.w;drawEd();};
 $('ed-fen').addEventListener('change',()=>{const p=readFen($('ed-fen').value);if(!p){$('ed-err').textContent='Diese FEN kann ich nicht lesen. Sie braucht 8 Reihen mit je 8 Feldern.';return;}ed.b=p.b;ed.w=p.w;$('ed-err').textContent='';drawEd();});
 $('ed-cancel').onclick=()=>{$('editor').hidden=true;};
 $('ed-save').onclick=()=>{const err=validate(ed.b,ed.w);if(err){$('ed-err').textContent=err;return;}
  const name=($('ed-name').value.trim()||('Eigene Stellung '+(custom.length+1))).slice(0,60);const fen=toFen(ed.b,ed.w);
- if(ed.editing){ed.editing.name=name;ed.editing.fen=fen;cur=ed.editing;}else{const p={id:'c'+Date.now().toString(36),name,fen,max:4,custom:true};custom.push(p);cur=p;}
+ if(ed.editing){ed.editing.name=name;ed.editing.fen=fen;cur=ed.editing;played=[];sel=null;}else{const p={id:'c'+Date.now().toString(36),name,fen,max:4,custom:true};custom.push(p);cur=p;played=[];sel=null;}
  saveCustom();$('editor').hidden=true;notice='';run();};
 function openEditor(p){ed.editing=p;const src=parseFen(p?p.fen:cur.fen);ed.b=src.b.slice();ed.w=src.w;$('ed-name').value=p?p.name:'';$('ed-err').textContent='';
  $('editor').hidden=false;drawEd();$('editor').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});}
+$('board').addEventListener('click',ev=>{if(!root||document.querySelector('.main').classList.contains('busy'))return;
+ const pt=$('board').createSVGPoint();pt.x=ev.clientX;pt.y=ev.clientY;const q=pt.matrixTransform($('board').getScreenCTM().inverse());
+ const f=Math.floor(q.x/50),r=7-Math.floor(q.y/50);if(f<0||f>7||r<0||r>7)return;const sq=r*8+f;const pos=basePos();
+ if(sel!==null){const m=legal(pos).find(m=>m.from===sel&&m.to===sq);if(m){playMove(m);return;}}
+ const p=pos.b[sq];sel=(p&&isW(p)===pos.w&&sel!==sq)?sq:null;drawBoard();});
+$('play-engine').onclick=()=>{if(root&&root.kids.length)playMove(root.kids[0].m);};
+$('play-undo').onclick=()=>{if(played.length){played.pop();sel=null;notice='';run();}};
+$('play-reset').onclick=()=>{played=[];sel=null;notice='';run();};
 buildPalette();
 run();
 </script>
